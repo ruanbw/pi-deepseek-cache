@@ -1,5 +1,25 @@
 # pi-deepseek-cache 变更日志
 
+## v0.6.2：宿主依赖对齐 pi 1.7.0
+
+> 起因：宿主 pi 已从 1.4.0 走到 1.7.0，而本扩展的开发依赖与锁文件仍停在 1.4.0 —— CI 的 `npm ci` 验证的是旧宿主，1.4.0 与 1.7.0 之间的契约漂移没有任何守门（与 v0.6.0 同类问题，只是这次没有真的漂）。
+
+### 依赖与工具链
+
+- 开发依赖 `@earendil-works/pi-{coding-agent,ai,tui}` 由 `^1.4.0` 升到 `^1.7.0`，锁文件重建。
+- 顺带清掉四个积压的 dependabot PR：`eslint` 10.13.0 → 10.16.0、`prettier` 3.9.10 → 3.10.1、`typescript-eslint` 8.72.1 → 8.74.0、`vitest` 5.0.5 → 5.1.2。
+- 锁文件里 613 个包的 `resolved` 不再指向 `registry.npmmirror.com`（旧锁文件遗留），干净安装不再需要 `npm install --allow-remote=all` 绕过 npm 12 的 `allow-remote` 限制。
+
+### 无代码改动：1.4.0 → 1.7.0 的兼容性核查
+
+- **API 面**：8 个事件钩子（`message_end` / `context` / `before_provider_request` / `session_before_compact` / `cache_warming_decision` / `session_start` / `session_before_switch` / `session_shutdown`）在 1.7.0 全部仍在；`convertToLlm` 与 `serializeConversation` 的导出签名未变；1.7.0 移除的 `SettingsManager.getShowCacheMissNotices()` / `setShowCacheMissNotices()` 本扩展从未使用（通知开关走的是自家的前缀指纹与 `/cache-stats` 面板）。
+- **行为面**：`cacheWarming` 默认值从 `"streaming"` 改为 `"idle"`、通知设置拆成每类一项，均不影响本扩展对 `cache_warming_decision` 的否决逻辑与自带输出；1.7.0 仍无任何针对 DeepSeek 的 `promptCache` 生命期声明（`chat:deepseek-flash` 目录条目未含该字段），因此 `/cache-warm` 给出的 `models.json` 变通配置继续有效，P4 不是死代码。
+- **验证**：`tsc --noEmit` 0 错误，94/94 测试通过（测试树跑在 `@earendil-works/pi-*` 1.7.0 上）。
+
+### 已知遗留
+
+- `index.ts` 有两处自 v0.1 起就存在的死代码（`writeFile` 的 `node:fs/promises` 导入、未再调用的 `saveHistory()`），`tests/integration.test.ts` 有两个未使用的导入 —— 只产生 4 条 lint warning，不阻塞 lint gate，留待后续清理版本处理。
+
 ## v0.6.1
 
 ### 修复
