@@ -1457,26 +1457,44 @@ describe("R18: pi 1.4.0 compaction & warming parity", () => {
     ).toBeUndefined();
   });
 
+  const extractWarmSnippet = (text: string) => {
+    const start = text.indexOf("{");
+    const end = text.lastIndexOf("}");
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(start);
+    return JSON.parse(text.slice(start, end + 1));
+  };
+
   it("/cache-warm：模型未声明 TTL 时给出 models.json 片段", async () => {
     mockCtx.model = { id: "deepseek-flash", provider: "deepseek" };
     await api.__getCommand("cache-warm")!.handler([], mockCtx);
     const text = mockCtx.ui.notify.mock.calls.at(-1)![0] as string;
-    expect(text).toContain("promptCache");
-    expect(text).toContain('"deepseek-flash"');
-    expect(text).toContain("3600");
     // pi models.json 顶层必须是 providers（缺了它 schema 校验会拒绝整份文件）；
     // modelOverrides 按 provider 分区，键是模型 id（不是 provider/id）。
-    expect(text).toContain('"providers"');
-    expect(text).toContain('"deepseek"');
-    expect(text).toContain('"modelOverrides"');
+    expect(extractWarmSnippet(text)).toEqual({
+      providers: {
+        deepseek: {
+          modelOverrides: {
+            "deepseek-flash": { promptCache: { short: 3600 } },
+          },
+        },
+      },
+    });
   });
 
   it("/cache-warm：第三方模型按当前 provider 生成覆盖片段", async () => {
     mockCtx.model = { id: "deepseek-v4.1-flash", provider: "my-router" };
     await api.__getCommand("cache-warm")!.handler([], mockCtx);
     const text = mockCtx.ui.notify.mock.calls.at(-1)![0] as string;
-    expect(text).toContain('"my-router"');
-    expect(text).toContain('"deepseek-v4.1-flash"');
+    expect(extractWarmSnippet(text)).toEqual({
+      providers: {
+        "my-router": {
+          modelOverrides: {
+            "deepseek-v4.1-flash": { promptCache: { short: 3600 } },
+          },
+        },
+      },
+    });
   });
 
   it("/cache-warm：已声明 TTL 时报出生效的生命期", async () => {

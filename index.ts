@@ -303,9 +303,10 @@ const STRINGS = {
     warmVetoOn:
       "Extension veto: ON — no cache read in the last few turns, so warming would pay for a cache nothing reuses",
     warmVetoOff: "Extension veto: off — warming is left to pi's own cost model",
-    warmEnable: "Enable it in ~/.pi/agent/models.json:",
+    warmEnable:
+      "Enable it in ~/.pi/agent/models.json (if this provider already exists, merge modelOverrides into it):",
     warmHint:
-      "DeepSeek clears unused prefixes after hours to days and documents no exact TTL, so a 1h lifetime is the conservative end. Re-run /cache-stats after enabling to confirm hits actually accrue.",
+      "DeepSeek clears unused prefixes after hours to days and documents no exact TTL, so 1h (3600s) is the conservative end. Note: pi 1.10 schedules refresh at 90% TTL (54m), above its 30m idle safety cap — idle warming stops immediately, and streaming warming only fires on turns running 54–60m with >= $0.05 expected savings. Re-run /cache-stats after enabling to confirm hits actually accrue.",
   },
   zh: {
     statsParseFailed: (message: string) =>
@@ -374,9 +375,10 @@ const STRINGS = {
     warmNoTelemetry: "本模型暂无命中数据",
     warmVetoOn: "扩展否决 开启 — 最近数轮无任何 cache read，续命只在为不会被复用的缓存付费",
     warmVetoOff: "扩展否决 关闭 — 续命交给 pi 自己的成本模型",
-    warmEnable: "在 ~/.pi/agent/models.json 中启用：",
+    warmEnable:
+      "在 ~/.pi/agent/models.json 中启用（若该 provider 已存在，把 modelOverrides 合并进去即可）：",
     warmHint:
-      "DeepSeek 未公布精确 TTL（官方只说“长时间不用的缓存会自动清空”，社区实测为数小时至数日），故 1h 取保守端。启用后请用 /cache-stats 确认命中真的在增长。",
+      "DeepSeek 未公布精确 TTL（官方只说“长时间不用的缓存会自动清空”，社区实测为数小时至数日），故 1h（3600s）取保守端。注意：pi 1.10 在 90% TTL（54 分钟）触发刷新，超过 30 分钟空闲安全上限，因此 idle 模式会立即停止，streaming 模式仅在单轮持续 54–60 分钟且预期节省 >= $0.05 时才可能触发。启用后请用 /cache-stats 确认命中真的在增长。",
   },
 } as const;
 
