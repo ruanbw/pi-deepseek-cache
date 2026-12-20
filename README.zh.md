@@ -146,7 +146,7 @@ pi --model my-router/deepseek-v4.1-flash
 ## 🧪 测试
 
 ```bash
-npm test              # 99 个测试（89 单元 + 10 集成）
+npm test              # 102 个测试（92 单元 + 10 集成）
 ```
 
 ## 🤝 贡献

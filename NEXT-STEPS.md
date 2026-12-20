@@ -41,7 +41,7 @@ pi --extension ./index.ts
 
 ```bash
 # 启动交互式会话(使用 DeepSeek 模型)
-pi --extension ./index.ts --model deepseek/deepseek-v4-flash
+pi --extension ./index.ts --model deepseek/deepseek-flash
 
 # 进行多轮对话
 > 帮我写一个 Hello World 程序
@@ -185,7 +185,7 @@ pi --extension ./index.ts --print "/cache-stats"
 
 ```bash
 # 检查是否使用了正确的模型
-pi --extension ./index.ts --model deepseek/deepseek-v4-flash
+pi --extension ./index.ts --model deepseek/deepseek-flash
 
 # 检查 DEEPSEEK_API_KEY 是否设置
 echo $DEEPSEEK_API_KEY
@@ -194,7 +194,7 @@ echo $DEEPSEEK_API_KEY
 ### 问题 4: Compaction 失败
 
 ```bash
-# 检查 v4-flash 模型是否可用
+# 检查 deepseek-flash 模型是否可用
 pi --extension ./index.ts --list-models | grep deepseek
 
 # 检查 API Key 是否有效
