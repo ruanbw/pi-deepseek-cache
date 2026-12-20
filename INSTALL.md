@@ -108,7 +108,7 @@ ls -la .pi/extensions/
 
 ```bash
 export DEEPSEEK_API_KEY=sk-...
-pi --model deepseek/deepseek-v4-flash
+pi --model deepseek/deepseek-flash
 ```
 
 永久生效：把 `export DEEPSEEK_API_KEY=sk-...` 加进 `~/.zshrc` 或 `~/.bashrc`，然后 `source ~/.zshrc`。
@@ -155,7 +155,7 @@ pi --model my-router/deepseek-v4.1-flash
 
 ```bash
 # 官方 DeepSeek
-pi --model deepseek/deepseek-v4-flash
+pi --model deepseek/deepseek-flash
 
 # 第三方部署
 pi --model my-router/deepseek-v4.1-flash
@@ -182,12 +182,16 @@ pi 自带成本感知的前缀缓存续命（刷新 = 重放原请求 + 1 个输
 /cache-warm
 ```
 
-把打印出的片段写进 `~/.pi/agent/models.json`（`modelOverrides` 的键是模型 id，不含 provider）：
+把打印出的片段写进 `~/.pi/agent/models.json`（顶层必须是 `providers`；`modelOverrides` 放在对应 provider 下，键是模型 id，不含 provider）：
 
 ```json
 {
-  "modelOverrides": {
-    "deepseek-flash": { "promptCache": { "short": 3600 } }
+  "providers": {
+    "deepseek": {
+      "modelOverrides": {
+        "deepseek-flash": { "promptCache": { "short": 3600 } }
+      }
+    }
   }
 }
 ```

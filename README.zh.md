@@ -45,7 +45,7 @@ DeepSeek API 内置了**磁盘上下文缓存**：任何提示**前缀**与已�
 
 ## 📦 安装
 
-需要 [Pi](https://pi.dev) 和 Node.js ≥ 18。
+需要 [Pi](https://pi.dev) 和 Node.js ≥ 22.19。
 
 ```bash
 pi install npm:pi-deepseek-cache
@@ -60,12 +60,12 @@ pi install git:github.com/ruanbw/pi-deepseek-cache
 ## 🚦 快速开始
 
 1. 确保已配置 DeepSeek provider（设置 `DEEPSEEK_API_KEY`）。
-2. 选择 DeepSeek 模型，如 `deepseek/deepseek-v4-flash`。
+2. 选择 DeepSeek 模型，如 `deepseek/deepseek-flash`。
 3. 开始编码——扩展会自动激活并在底栏显示缓存统计。
 
 ```bash
 export DEEPSEEK_API_KEY=sk-...
-pi --model deepseek/deepseek-v4-flash
+pi --model deepseek/deepseek-flash
 ```
 
 用的是第三方部署（OpenRouter / 自建端点 / 本地 router）？不需要 DeepSeek API Key，也不需要 `deepseek` provider —— 见下一节。
@@ -146,7 +146,7 @@ pi --model my-router/deepseek-v4.1-flash
 ## 🧪 测试
 
 ```bash
-npm test              # 90 个测试（80 单元 + 10 集成）
+npm test              # 99 个测试（89 单元 + 10 集成）
 ```
 
 ## 🤝 贡献

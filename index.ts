@@ -78,14 +78,15 @@ const PEAK_HOURS_UTC: ReadonlyArray<readonly [number, number]> = [
  * 官方注(2) 的峰值窗口为 01:00-04:00 / 06:00-10:00 UTC 的**周一至周五**，且
  * **排除中国公共假期**（周末与中国公共假期全时段均为谷值）。
  *
- * 假期按中国标准时间（UTC+8）的自然日判定。数据取自国务院办公厅《关于2026年
- * 部分节假日安排的通知》（国办发明电〔2025〕7号）：
- * https://www.gov.cn/zhengce/content/202511/content_7047090.htm
- * 已收录年份：2026。未收录的年份不匹配任何区间，即退化为“不排除假期”（等价于
- * 旧行为，只会保守地高估而非低估峰值），因此漏更新不会产生静默错误。
- * 国办每年发布次年安排后需在此追加区间。
+ * 假期按中国标准时间（UTC+8）的自然日判定。数据取自国务院办公厅的年度部分节假日
+ * 安排通知，已收录：
+ * - 2026（国办发明电〔2025〕7号）：https://www.gov.cn/zhengce/content/202511/content_7047090.htm
+ * - 2027（国办发明电〔2026〕10号）：https://www.gov.cn/zhengce/content/202611/content_7085101.htm
+ * 未收录的年份不匹配任何区间，即退化为“不排除假期”（等价于旧行为，只会保守地
+ * 高估而非低估峰值），因此漏更新不会产生静默错误。国办每年发布次年安排后需在此追加区间。
  */
 const CN_PUBLIC_HOLIDAYS: ReadonlyArray<readonly [string, string]> = [
+  // 2026
   ["2026-01-01", "2026-01-03"], // 元旦
   ["2026-02-15", "2026-02-23"], // 春节
   ["2026-04-04", "2026-04-06"], // 清明节
@@ -93,6 +94,14 @@ const CN_PUBLIC_HOLIDAYS: ReadonlyArray<readonly [string, string]> = [
   ["2026-06-19", "2026-06-21"], // 端午节
   ["2026-09-25", "2026-09-27"], // 中秋节
   ["2026-10-01", "2026-10-07"], // 国庆节
+  // 2027（https://www.gov.cn/zhengce/content/202611/content_7085101.htm）
+  ["2027-01-01", "2027-01-03"], // 元旦
+  ["2027-02-05", "2027-02-13"], // 春节
+  ["2027-04-03", "2027-04-05"], // 清明节
+  ["2027-05-01", "2027-05-05"], // 劳动节
+  ["2027-06-09", "2027-06-09"], // 端午节
+  ["2027-09-15", "2027-09-15"], // 中秋节
+  ["2027-10-01", "2027-10-07"], // 国庆节
 ];
 
 /** 该时刻对应的中国标准时间自然日是否为中国公共假期 */
@@ -448,10 +457,13 @@ interface StatsView {
 /**
  * 前缀指纹。官方要求 system + tools + messages 整体完整匹配某个已落盘的
  * cache prefix unit。pi-ai 把 system 并入 messages（openai-completions buildParams），
- * 但 tools 是独立顶层字段，因此必须单独纳入指纹，否则工具增删/改 schema 会静默击穿缓存。
+ * 但 tools 是独立顶层字段；anthropic-messages 等 API 则把 system 与 messages 分开放在
+ * 顶层，因此 tools 与 system 都必须单独纳入指纹，否则工具/系统提示变更会静默击穿缓存。
  */
 interface PrefixFingerprint {
   tools: string;
+  /** 顶层 system 字段的哈希（anthropic-messages 等 API 把 system 放在这里；openai-completions 无此字段，恒为 null 哈希） */
+  system: string;
   messages: string;
   /**
    * 去掉末条消息后的哈希。末条可能是本轮才注入、并不落历史的临时块
@@ -1297,6 +1309,7 @@ export default function (pi: ExtensionAPI) {
 
     const fp: PrefixFingerprint = {
       tools: hashMessages(Array.isArray(next.tools) ? next.tools : null),
+      system: hashMessages(next.system ?? null),
       messages: hashMessages(msgs),
       head: msgs.length > 1 ? hashMessages(msgs.slice(0, -1)) : "",
       len: msgs.length,
@@ -1310,7 +1323,7 @@ export default function (pi: ExtensionAPI) {
       // 宽松比对仅限"本轮确实变长"（fp.len > prev.len）：等长而末条被改、或历史被
       // 压缩变短，都仍按断链告警。中间任意位置被改写、或 tools 变化，两条比对同时失败。
       const isContinuation = knownPrefixes.some((prev) => {
-        if (prev.tools !== fp.tools || fp.len < prev.len) return false;
+        if (prev.tools !== fp.tools || prev.system !== fp.system || fp.len < prev.len) return false;
         if (hashMessages(msgs.slice(0, prev.len)) === prev.messages) return true;
         if (fp.len <= prev.len || prev.len < 2) return false;
         return hashMessages(msgs.slice(0, prev.len - 1)) === prev.head;
@@ -1322,7 +1335,9 @@ export default function (pi: ExtensionAPI) {
     }
 
     // 去重后入队，保持有界（最新在最前）
-    const at = knownPrefixes.findIndex((p) => p.tools === fp.tools && p.messages === fp.messages);
+    const at = knownPrefixes.findIndex(
+      (p) => p.tools === fp.tools && p.system === fp.system && p.messages === fp.messages,
+    );
     if (at >= 0) knownPrefixes.splice(at, 1);
     knownPrefixes.unshift(fp);
     if (knownPrefixes.length > MAX_KNOWN_PREFIXES) knownPrefixes.length = MAX_KNOWN_PREFIXES;
@@ -1404,9 +1419,20 @@ export default function (pi: ExtensionAPI) {
       const bucket = ref ? buckets.get(bucketKey(ref.provider, ref.id)) : undefined;
       const ttl = warmTtlSeconds(model);
       const rate = bucket ? calcHitRate(bucket.cacheRead, bucket.input).toFixed(1) : undefined;
-      // models.json 的 modelOverrides 以模型 id 为键（不是 provider/id）
+      // models.json 的 providers.<provider>.modelOverrides 以模型 id 为键（不是 provider/id）。
+      // models.json 顶层必须包在 providers 下，缺了它 pi 会用 schema 校验拒绝整份文件。
+      const overrideProvider = model?.provider ?? ref?.provider ?? OFFICIAL_DEEPSEEK_PROVIDER;
+      const overrideModelId = model?.id ?? ref?.id ?? "deepseek-flash";
       const snippet = JSON.stringify(
-        { modelOverrides: { [model?.id ?? "deepseek-flash"]: { promptCache: { short: 3600 } } } },
+        {
+          providers: {
+            [overrideProvider]: {
+              modelOverrides: {
+                [overrideModelId]: { promptCache: { short: 3600 } },
+              },
+            },
+          },
+        },
         null,
         2,
       );

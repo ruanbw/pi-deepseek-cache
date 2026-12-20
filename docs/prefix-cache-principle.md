@@ -265,12 +265,12 @@ export function mapUsage(usage: WireUsage): TokenUsage {
 - 缓存命中与未命中按**不同单价**计费，两者的差额即节省额。
 - **官方现行价目表**（[Models & Pricing](https://api-docs.deepseek.com/quick_start/pricing)，每百万 token，美元）：
 
-  | 模型                                      | 命中 peak | 命中 off-peak | 未命中 peak | 未命中 off-peak |
-  | ----------------------------------------- | --------- | ------------- | ----------- | --------------- |
-  | `deepseek-flash`（= DeepSeek-V4.1-Flash） | 0.006     | 0.003         | 0.30        | 0.15            |
-  | `deepseek-v4-pro`                         | 0.044     | 0.022         | 1.32        | 0.66            |
+  | 模型                                           | 命中 peak | 命中 off-peak | 未命中 peak | 未命中 off-peak |
+  | ---------------------------------------------- | --------- | ------------- | ----------- | --------------- |
+  | `deepseek-flash`（= DeepSeek-V4.1-Flash-1214） | 0.006     | 0.003         | 0.30        | 0.15            |
+  | `deepseek-v4-pro`（= DeepSeek-V4-Pro-0813）    | 0.044     | 0.022         | 1.32        | 0.66            |
 
-  峰值为 01:00-04:00 / 06:00-10:00 UTC 周一至五，**并排除中国公共假期**（官方注(2)），其余为谷值 = 峰值 / 2。
+  峰值为 01:00-04:00 / 06:00-10:00 UTC 周一至五，**并排除中国公共假期**（官方注(2)），其余为谷值 = 峰值 / 2。`CN_PUBLIC_HOLIDAYS` 已收录 2026（国办发明电〔2025〕7号）与 2027（国办发明电〔2026〕10号，2026-11-05 发布）的安排。
 
 - ✅ **v4-pro 仍按自身价目表结算**（2026-09-10 更正）：
 
@@ -284,7 +284,7 @@ export function mapUsage(usage: WireUsage): TokenUsage {
 
   即 `deepseek-v4-pro` **从未实际切换**到 Flash 价，继续按上表 v4-pro 行结算（模型版本 DeepSeek-V4-Pro-0813）。因此 "按 Flash 价结算" 会把 v4-pro 用户的节省额**少算约 7 倍**（1.32 / 0.30 ≈ 4.4 倍未命中价、0.044 / 0.006 ≈ 7.3 倍命中价），现已改回官方价目表。pi 自身的模型目录 `@earendil-works/pi-ai/providers/data/deepseek.json` 同样是 `cacheRead 0.044 / input 1.32`，与此一致。
 
-- 官方注(1)：legacy 名 `deepseek-v4-flash` 与 `deepseek-v4-flash-vision-exp` 仍受理，但对应模型已退役，请求由 DeepSeek-V4.1-Flash 服务并按 Flash 价计费。
+- 官方注(1)：legacy 名 `deepseek-v4-flash` 与 `deepseek-v4-flash-vision-exp` 仍受理，但对应模型已退役，请求由 DeepSeek-V4.1-Flash-1214（2026-12-14 更新）服务并按 Flash 价计费；`deepseek-flash` 的调用方式与价格均未变。
 - 官方已于 **2026-07-24** 停用 `deepseek-chat` / `deepseek-reasoner`（二者从未是独立模型，只是 `deepseek-v4-flash` 的思考 / 非思考模式别名）；本项目保留同价映射仅供旧会话与自建代理兜底。
 
 - **本项目实现**（`index.ts` `resolvePricing` / `costToTier` / `DEEPSEEK_PRICING` / `CN_PUBLIC_HOLIDAYS` / `isPeakWindow`）——v0.5 起按 provider 分成两条路径：
@@ -543,8 +543,8 @@ pi.on("session_before_compact", async (event, ctx) => {
 #### 2. 前缀包含检测（Prefix Containment Check）
 
 - **问题**：官方要求完整匹配已持久化的 cache prefix unit，但开发期更关心本轮请求是否仍是上一轮的追加——非追加即可能 miss。
-- **覆盖面（重要）**：指纹必须同时覆盖 `system`、`tools`、`messages` 三段。pi-ai 的 `openai-completions` `buildParams` 把 `system` 并入 `messages`，但 **`tools` 是独立顶层字段**；早期实现只哈希 `messages`，导致工具增删或 schema 变更击穿缓存时零告警。现已对 `tools` 单独取 `stableStringify` + SHA-256 并纳入比对。
-- **做法**：对完整 messages 列表（含最后一条，对齐官方 cache unit 落盘边界——用户输入末尾）与归一化后的 tools 分别做 stableStringify + SHA-256，组成 `PrefixFingerprint { tools, messages, head, len }`；本轮为追加式 = 消息列表以某个已知指纹开头**且 tools 指纹未变**，否则 `prefixBreaks++` 并 `ctx.ui.notify` 告警（index.ts:1320）。
+- **覆盖面（重要）**：指纹必须同时覆盖 `system`、`tools`、`messages` 三段。pi-ai 的 `openai-completions` `buildParams` 把 `system` 并入 `messages`，但 **`tools` 是独立顶层字段**；`anthropic-messages` 等 API 则把 `system` 也放在顶层（与 `messages` 并列）。早期实现只哈希 `messages`，导致工具增删或 schema 变更击穿缓存时零告警；后补 `tools` 时仍漏了顶层 `system`。现已分别对 `tools`、顶层 `system` 与完整 `messages` 取 `stableStringify` + SHA-256 并纳入比对（openai-completions 无顶层 `system`，恒为 null 哈希）。
+- **做法**：对完整 messages 列表（含最后一条，对齐官方 cache unit 落盘边界——用户输入末尾）与归一化后的 tools、顶层 system 分别做 stableStringify + SHA-256，组成 `PrefixFingerprint { tools, system, messages, head, len }`；本轮为追加式 = 消息列表以某个已知指纹开头**且 tools 与 system 指纹未变**，否则 `prefixBreaks++` 并 `ctx.ui.notify` 告警（index.ts:1320）。
 - **尾部临时注入块（勿误报）**：有些扩展为不击穿 provider 前缀缓存，会把每轮才生成、**不落历史**的临时块（`@wbline/pi-plan-build` 的计划状态、todo 状态）追加到消息数组**末尾**；下一轮该位置被真实历史（助手回复）取代，严格全量比对必然失败 → 每轮刷一次告警，而真实命中率毫无变化。因此追加式判断分两级：先全量严格比对（语义不变）；失败后再比“忽略上一份末条”，由 `head`（存入时算一次的去掉末条哈希）直接命中，**且仅当本轮 `messages.length` 变大时启用**。等长而末条被改写、历史被压缩变短、中间任意位置被改写、tools 增删/schema 变化，四种情况两条比对同时失败 → 照常告警。
 - **为何不改成让注入方打标记**：要求每个做尾部注入的扩展都配合改 `customType`，且内容格式一改就静默失效；追加式判据本身才是错的那个（`volatile-scratch` 过滤只覆盖带 `customType` 的自定义消息，见 1 节）。
 - **多指纹集合**：官方 unit 独立完整、可并存，且未使用的条目数小时至数日内才清理。因此判定“是否破坏前缀”不能只看上一轮——回落到早期已落盘前缀仍是有效命中（官方 Example 2）。实现保留有界集合（`MAX_KNOWN_PREFIXES = 8`），命中任一即视为追加式。
@@ -623,7 +623,7 @@ pi.on("session_before_compact", async (event, ctx) => {
   - index.ts:466 — stableStringify 字节稳定序列化
   - index.ts:505 — atomicWriteJson 原子落盘
   - index.ts:46 — DEEPSEEK_PRICING 官方价目表（含 peak/off-peak、v4-pro 独立价与 legacy 名）；v0.5 起为**兜底**，优先取模型目录 cost（见 4.3）
-  - index.ts:88 — CN_PUBLIC_HOLIDAYS 中国公共假期（峰值窗口排除）
+  - index.ts:88 — CN_PUBLIC_HOLIDAYS 中国公共假期（2026 / 2027，峰值窗口排除）
   - index.ts:105 — isPeakWindow 峰值/谷值判定
   - index.ts:1258 — context 易变隔离
   - index.ts:1274 — before_provider_request 工具排序 + system/tools/messages 三段前缀指纹（含尾部注入块的两级追加式判定）
@@ -633,4 +633,4 @@ pi.on("session_before_compact", async (event, ctx) => {
 
 ---
 
-_最后更新：2026-10-15（v0.5.0：第三方部署计价与摘要器、按模型分桶）· 维护者：pi-deepseek-cache_
+_最后更新：2026-12-20（DeepSeek 文档核对：2027 假期、顶层 system 指纹、/cache-warm models.json 片段）· 维护者：pi-deepseek-cache_

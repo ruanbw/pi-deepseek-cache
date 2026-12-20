@@ -45,7 +45,7 @@ In long agent sessions that's surprisingly hard:
 
 ## 📦 Installation
 
-Requires [Pi](https://pi.dev) and Node.js ≥ 18.
+Requires [Pi](https://pi.dev) and Node.js ≥ 22.19.
 
 ```bash
 pi install npm:pi-deepseek-cache
@@ -60,12 +60,12 @@ pi install git:github.com/ruanbw/pi-deepseek-cache
 ## 🚦 Quick start
 
 1. Make sure a DeepSeek provider is configured (`DEEPSEEK_API_KEY` set).
-2. Select a DeepSeek model such as `deepseek/deepseek-v4-flash`.
+2. Select a DeepSeek model such as `deepseek/deepseek-flash`.
 3. Start coding — the extension activates automatically and reports cache stats in the footer.
 
 ```bash
 export DEEPSEEK_API_KEY=sk-...
-pi --model deepseek/deepseek-v4-flash
+pi --model deepseek/deepseek-flash
 ```
 
 Using a third-party DeepSeek deployment (OpenRouter, a self-hosted endpoint, a local router)? No DeepSeek API key or `deepseek` provider is required — see the next section.
@@ -146,7 +146,7 @@ pi --model my-router/deepseek-v4.1-flash
 ## 🧪 Test
 
 ```bash
-npm test              # 90 tests (80 unit + 10 integration)
+npm test              # 99 tests (89 unit + 10 integration)
 ```
 
 ## 🤝 Contributing

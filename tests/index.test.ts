@@ -649,6 +649,20 @@ describe("R13: 官方定价", () => {
     expect(await renderStats(api)).toContain("峰值时段");
   });
 
+  it("2027 年中国公共假期（国办发明电〔2026〕10号）同样排除峰值", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2027-05-03T02:00:00Z")); // 劳动节假期内的周一
+    await emit("deepseek-flash", 1_000_000, 0);
+    expect(await renderStats(api)).toContain("谷值时段");
+  });
+
+  it("2027 年劳动节假期结束后恢复峰值", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2027-05-10T02:00:00Z")); // 劳动节后第一个周一
+    await emit("deepseek-flash", 1_000_000, 0);
+    expect(await renderStats(api)).toContain("峰值时段");
+  });
+
   it("已停用的 deepseek-chat / deepseek-reasoner 仍能取到价（官方 2026-07-24 停用）", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date(PEAK));
@@ -825,6 +839,30 @@ describe("R14: tools 纳入前缀指纹", () => {
   it("无 tools 字段时按同一空值处理，不误报", () => {
     send(undefined, MSG);
     send(undefined, [...MSG, { role: "assistant", content: "c" }]);
+    expect(mockCtx.ui.notify).not.toHaveBeenCalled();
+  });
+
+  it("顶层 system 字段变化触发告警（anthropic-messages 等 API 把 system 放在 messages 之外）", () => {
+    const systemA = [{ type: "text", text: "sys A" }];
+    const systemB = [{ type: "text", text: "sys B" }];
+    bpr({ payload: { system: systemA, tools: TOOLS, messages: MSG } }, mockCtx);
+    expect(mockCtx.ui.notify).not.toHaveBeenCalled();
+    bpr({ payload: { system: systemB, tools: TOOLS, messages: MSG } }, mockCtx);
+    expect(mockCtx.ui.notify).toHaveBeenCalledWith(
+      expect.stringContaining(PREFIX_BREAK_WARNING),
+      "warning",
+    );
+  });
+
+  it("顶层 system 不变时正常追加不误报", () => {
+    const system = [{ type: "text", text: "sys A" }];
+    bpr({ payload: { system, tools: TOOLS, messages: MSG } }, mockCtx);
+    bpr(
+      {
+        payload: { system, tools: TOOLS, messages: [...MSG, { role: "assistant", content: "c" }] },
+      },
+      mockCtx,
+    );
     expect(mockCtx.ui.notify).not.toHaveBeenCalled();
   });
 });
@@ -1314,6 +1352,19 @@ describe("R18: pi 1.4.0 compaction & warming parity", () => {
     expect(text).toContain("promptCache");
     expect(text).toContain('"deepseek-flash"');
     expect(text).toContain("3600");
+    // pi models.json 顶层必须是 providers（缺了它 schema 校验会拒绝整份文件）；
+    // modelOverrides 按 provider 分区，键是模型 id（不是 provider/id）。
+    expect(text).toContain('"providers"');
+    expect(text).toContain('"deepseek"');
+    expect(text).toContain('"modelOverrides"');
+  });
+
+  it("/cache-warm：第三方模型按当前 provider 生成覆盖片段", async () => {
+    mockCtx.model = { id: "deepseek-v4.1-flash", provider: "my-router" };
+    await api.__getCommand("cache-warm")!.handler([], mockCtx);
+    const text = mockCtx.ui.notify.mock.calls.at(-1)![0] as string;
+    expect(text).toContain('"my-router"');
+    expect(text).toContain('"deepseek-v4.1-flash"');
   });
 
   it("/cache-warm：已声明 TTL 时报出生效的生命期", async () => {
