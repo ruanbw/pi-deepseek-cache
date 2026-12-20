@@ -865,6 +865,118 @@ describe("R14: tools 纳入前缀指纹", () => {
     );
     expect(mockCtx.ui.notify).not.toHaveBeenCalled();
   });
+
+  it("anthropic-messages 第 2 轮末条 cache_control 迁移且 content 恢复字符串时不误报", () => {
+    const system = [{ type: "text", text: "sys A", cache_control: { type: "ephemeral" } }];
+    // 第 1 轮：messages 仅 1 条，pi 把字符串 content 包装为单文本块并挂上 cache_control
+    bpr(
+      {
+        payload: {
+          system,
+          tools: TOOLS,
+          messages: [
+            {
+              role: "user",
+              content: [{ type: "text", text: "hi", cache_control: { type: "ephemeral" } }],
+            },
+          ],
+        },
+      },
+      mockCtx,
+    );
+    expect(mockCtx.ui.notify).not.toHaveBeenCalled();
+
+    // 第 2 轮：原消息退回纯字符串且无 cache_control，cache_control 挪到新末条
+    bpr(
+      {
+        payload: {
+          system,
+          tools: TOOLS,
+          messages: [
+            { role: "user", content: "hi" },
+            { role: "assistant", content: [{ type: "text", text: "hello" }] },
+            {
+              role: "user",
+              content: [{ type: "text", text: "next", cache_control: { type: "ephemeral" } }],
+            },
+          ],
+        },
+      },
+      mockCtx,
+    );
+    expect(mockCtx.ui.notify).not.toHaveBeenCalled();
+
+    // 真正改写历史内容时仍正常告警
+    bpr(
+      {
+        payload: {
+          system,
+          tools: TOOLS,
+          messages: [
+            { role: "user", content: "REWRITTEN" },
+            { role: "assistant", content: [{ type: "text", text: "hello" }] },
+            {
+              role: "user",
+              content: [{ type: "text", text: "next", cache_control: { type: "ephemeral" } }],
+            },
+          ],
+        },
+      },
+      mockCtx,
+    );
+    expect(mockCtx.ui.notify).toHaveBeenCalledWith(
+      expect.stringContaining(PREFIX_BREAK_WARNING),
+      "warning",
+    );
+  });
+
+  it("顶层 system 的 cache_control 变化属于稳定配置变更，仍触发告警", () => {
+    bpr(
+      {
+        payload: {
+          system: [{ type: "text", text: "sys A", cache_control: { type: "ephemeral" } }],
+          tools: TOOLS,
+          messages: MSG,
+        },
+      },
+      mockCtx,
+    );
+    bpr(
+      {
+        payload: {
+          system: [{ type: "text", text: "sys A" }],
+          tools: TOOLS,
+          messages: [...MSG, { role: "assistant", content: "c" }],
+        },
+      },
+      mockCtx,
+    );
+    expect(mockCtx.ui.notify).toHaveBeenCalledWith(
+      expect.stringContaining(PREFIX_BREAK_WARNING),
+      "warning",
+    );
+  });
+
+  it("含 cache_control 或 defer_loading 的 tools 保留原序，不破坏断点与占位位置", () => {
+    const withCacheControl = [
+      { name: "write", input_schema: {} },
+      { name: "bash", input_schema: {}, cache_control: { type: "ephemeral" } },
+    ];
+    expect(bpr({ payload: { tools: withCacheControl, messages: MSG } }, mockCtx)).toBeUndefined();
+
+    const withDeferred = [
+      { name: "write", input_schema: {} },
+      { name: "__pi_deferred_placeholder__", input_schema: {}, defer_loading: true },
+    ];
+    expect(bpr({ payload: { tools: withDeferred, messages: MSG } }, mockCtx)).toBeUndefined();
+
+    // 普通 OpenAI 工具仍按码点字典序重排
+    const plain = [{ name: "write" }, { name: "bash" }];
+    const replaced = bpr({ payload: { tools: plain, messages: MSG } }, mockCtx) as {
+      tools: Array<{ name: string }>;
+    };
+    expect(replaced.tools.map((t) => t.name)).toEqual(["bash", "write"]);
+  });
 });
 
 // ═══ R15: 摘要器模型名兼容官方改名 ═══

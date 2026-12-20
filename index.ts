@@ -493,6 +493,46 @@ function getToolName(t: unknown): string {
   if (fn && typeof fn.name === "string") return fn.name;
   return "";
 }
+/**
+ * 判断 tools 数组是否含位置敏感标记：
+ * - `cache_control`：anthropic-messages / openrouter 等把缓存断点挂在末个工具上，
+ *   字典序重排会把断点移到数组中间，使后续工具脱离缓存前缀；
+ * - `defer_loading`：anthropic-messages 原生工具变更在末尾放置占位工具。
+ * 含任一标记时保留原序，不做重排。
+ */
+function hasPositionalToolMarkers(tools: unknown[]): boolean {
+  return tools.some((t) => {
+    if (!t || typeof t !== "object") return false;
+    const o = t as Record<string, unknown>;
+    return o.cache_control !== undefined || o.defer_loading === true;
+  });
+}
+/**
+ * 归一化单条消息用于前缀指纹哈希（对齐 pi-ai `anthropic-messages` 的 `hashThreadPrefix`）：
+ * - 递归剥离瞬态 `cache_control`：pi（anthropic-messages 及带 cache_control 的 openai-completions）
+ *   每轮都会把 `cache_control` 挪到最新一条消息，上一轮末条因此失去该字段；
+ * - 将消息顶层字符串 `content` 归一化为单元素文本块 `[{ type: "text", text }]`：
+ *   pi 给纯文本末条消息挂 `cache_control` 时会包成单块数组，下一轮不再是末条时又恢复为字符串。
+ * 仅用于 `messages`；`system` 与 `tools` 的 `cache_control` 属于稳定配置，变动仍正常告警。
+ */
+function stripCacheControl(v: unknown): unknown {
+  if (v === null || typeof v !== "object") return v;
+  if (Array.isArray(v)) return v.map(stripCacheControl);
+  const out: Record<string, unknown> = {};
+  for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+    if (k === "cache_control") continue;
+    out[k] = stripCacheControl(val);
+  }
+  return out;
+}
+function normalizeMessageForHash(msg: unknown): unknown {
+  if (!msg || typeof msg !== "object" || Array.isArray(msg)) return msg;
+  const cleaned = stripCacheControl(msg) as Record<string, unknown>;
+  if (typeof cleaned.content === "string") {
+    cleaned.content = [{ type: "text", text: cleaned.content }];
+  }
+  return cleaned;
+}
 
 /** R2: 单一命中率计算函数 */
 function calcHitRate(read: number, miss: number): number {
@@ -1281,18 +1321,20 @@ export default function (pi: ExtensionAPI) {
 
   // R14: 前缀指纹 → 缓存破坏诊断
   // 官方要求前缀完整匹配某个已落盘的 cache prefix unit；system + tools + messages 三段
-  // 均参与。pi-ai 的 openai-completions buildParams 把 system 并入 messages，但 tools 是
-  // 独立顶层字段 —— 旧实现只哈希 messages，导致工具增删/改 schema 击穿缓存时零告警。
+  // 均参与。pi-ai 的 openai-completions buildParams 把 system 并入 messages，tools 是独立
+  // 顶层字段；anthropic-messages 等 API 则把 system 与 tools 都放在顶层，故三段均单独覆
+  // 盖，否则工具增删/改 schema 或系统提示变更击穿缓存时会零告警。
   pi.on("before_provider_request", (event, ctx) => {
     setExtensionCtx(ctx);
     const payload = event.payload as Record<string, unknown> | null | undefined;
     if (!payload || typeof payload !== "object") return;
 
-    // 字节确定性：tools 按 Harness orderTools 码点字典序排序，避免工具顺序抖动击穿缓存
+    // 字节确定性：tools 按 Harness orderTools 码点字典序排序，避免工具顺序抖动击穿缓存；
+    // 若工具带位置敏感标记（cache_control / defer_loading），必须保留原序，避免破坏断点。
     const toolsRaw = payload.tools;
     let next: Record<string, unknown> = payload;
     let reordered = false;
-    if (Array.isArray(toolsRaw) && toolsRaw.length > 1) {
+    if (Array.isArray(toolsRaw) && toolsRaw.length > 1 && !hasPositionalToolMarkers(toolsRaw)) {
       // 码点字典序（Harness orderTools parity）：localeCompare 依赖 ICU/locale，跨环境可能给出不同顺序
       const sorted = [...toolsRaw].sort((a: unknown, b: unknown) => {
         const na = getToolName(a);
@@ -1307,26 +1349,27 @@ export default function (pi: ExtensionAPI) {
     const msgs = Array.isArray(next.messages) ? (next.messages as unknown[]) : [];
     if (msgs.length === 0) return; // 非 payload 形态 / 空前缀：静默跳过，不告警
 
+    const normalizedMsgs = msgs.map(normalizeMessageForHash);
     const fp: PrefixFingerprint = {
       tools: hashMessages(Array.isArray(next.tools) ? next.tools : null),
       system: hashMessages(next.system ?? null),
-      messages: hashMessages(msgs),
-      head: msgs.length > 1 ? hashMessages(msgs.slice(0, -1)) : "",
-      len: msgs.length,
+      messages: hashMessages(normalizedMsgs),
+      head: normalizedMsgs.length > 1 ? hashMessages(normalizedMsgs.slice(0, -1)) : "",
+      len: normalizedMsgs.length,
     };
 
     if (knownPrefixes.length > 0) {
-      // 追加式 = 本轮消息列表以某个已知前缀开头，且 tools 未变。
+      // 追加式 = 本轮消息列表以某个已知前缀开头，且 tools 与顶层 system 未变。
       // 先做全量严格比对；失败再看"忽略上一份末条"的宽松比对：上一份的最后一条
       // 若是不入历史的临时注入块（plan-build 计划块 / todo 状态块），本轮同一位置
       // 必然是真实历史消息，严格比对注定失败 —— 那是误报，不是断链。
       // 宽松比对仅限"本轮确实变长"（fp.len > prev.len）：等长而末条被改、或历史被
-      // 压缩变短，都仍按断链告警。中间任意位置被改写、或 tools 变化，两条比对同时失败。
+      // 压缩变短，都仍按断链告警。中间任意位置被改写、或 tools/system 变化，两条比对同时失败。
       const isContinuation = knownPrefixes.some((prev) => {
         if (prev.tools !== fp.tools || prev.system !== fp.system || fp.len < prev.len) return false;
-        if (hashMessages(msgs.slice(0, prev.len)) === prev.messages) return true;
+        if (hashMessages(normalizedMsgs.slice(0, prev.len)) === prev.messages) return true;
         if (fp.len <= prev.len || prev.len < 2) return false;
-        return hashMessages(msgs.slice(0, prev.len - 1)) === prev.head;
+        return hashMessages(normalizedMsgs.slice(0, prev.len - 1)) === prev.head;
       });
       if (!isContinuation) {
         prefixBreaks++;
