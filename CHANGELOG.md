@@ -1,5 +1,28 @@
 # pi-deepseek-cache 变更日志
 
+## v0.6.3：对齐 DeepSeek 现行文档与 pi 1.10 契约
+
+> 起因：宿主 pi 升至 1.10.0、DeepSeek 更新 `DeepSeek-V4.1-Flash-1214`（2026-12-14）且国务院办公厅发布 2027 年节假日安排（国办发明电〔2026〕10号），借本次依赖升级一并核对并修补宿主 schema、续命窗口、前缀指纹与节假日定价表的契约偏差。
+
+### 修复
+
+- **`/cache-warm` 输出的 `models.json` 片段此前会被 pi schema 校验拒收**：旧版生成顶层 `{ "modelOverrides": ... }`，缺顶层 `providers` 字段会被 pi 1.10 `ModelConfig` 直接拒绝。现按当前 provider 与 model id 输出合法嵌套结构 `providers.<provider>.modelOverrides.<modelId>.promptCache`；并在提示文案与 `INSTALL.md` 中补充两项说明：（1）第三方 provider 已有配置时应合并 `modelOverrides` 而非整段覆盖；（2）pi 1.10 在 90% TTL（`3600s` → 54 分钟）触发刷新，超过 30 分钟空闲安全上限（`idle` 模式切入空闲会立即停止），`streaming` 模式（60 分钟上限）也仅在单轮持续 54–60 分钟且预期节省 ≥ `$0.05` 时才可能触发。
+- **前缀指纹覆盖顶层 `system` 并兼容 `anthropic-messages` 断点迁移**：
+  - `PrefixFingerprint` 新增顶层 `system` 字段哈希，使 `anthropic-messages` 等将 `system` 放在 `messages` 之外的 API 在系统提示变更时能准确告警。
+  - 对 `messages` 哈希前递归剥离瞬态 `cache_control` 并将消息顶层字符串 `content` 归一化为单元素文本块（对齐 `pi-ai` `hashThreadPrefix`），消除 `anthropic-messages`（及带 `cache_control` 的 `openai-completions`）在第 2 轮末条断点迁移时的误报；`system` 与 `tools` 的 `cache_control` 属于稳定配置，变更仍照常告警。
+  - `before_provider_request` 检测到 `tools` 含位置敏感标记（`cache_control` 或 `defer_loading: true`）时保留原序，避免字典序重排破坏 Anthropic / OpenRouter 缓存断点与占位工具位置。
+- **2027 年中国公共假期峰值排除**：`CN_PUBLIC_HOLIDAYS` 追加 2027 年 7 个法定节假日区间（国办发明电〔2026〕10号），与 DeepSeek 官方峰谷计费口径保持一致。
+
+### 依赖与工具链
+
+- 在 semver 范围内升级锁文件开发依赖：`@earendil-works/pi-{coding-agent,ai,tui}` 1.7.0 → 1.10.0、`eslint` 10.16.0 → 10.17.0、`prettier` 3.10.1 → 3.10.3、`typescript-eslint` 8.74.0 → 8.76.0（取代积压的 dependabot PR #63 / #67 / #68 / #69 / #70）。
+- `package.json`（同步锁文件根项）补充 `engines.node: ">=22.19.0"`，与 README / CI / pi 1.10 要求一致。
+
+### 文档与测试
+
+- README（中英）、`INSTALL.md`、`NEXT-STEPS.md` 与测试脚本统一使用现行模型名 `deepseek/deepseek-flash` 与 `Node.js ≥ 22.19`；`docs/prefix-cache-principle.md` 更新 `DeepSeek-V4.1-Flash-1214`、2027 假期、前缀指纹与位置敏感工具说明，并同步全部 `index.ts` 行号引用。
+- 测试数由 94 → **102**（92 单元 + 10 集成）：新增 2027 节假日边界、顶层 `system` 与 `cache_control` 变更、`anthropic-messages` 第 2 轮断点迁移、位置敏感工具保序，以及 `/cache-warm` 片段 JSON 结构断言。
+
 ## v0.6.2：宿主依赖对齐 pi 1.7.0
 
 > 起因：宿主 pi 已从 1.4.0 走到 1.7.0，而本扩展的开发依赖与锁文件仍停在 1.4.0 —— CI 的 `npm ci` 验证的是旧宿主，1.4.0 与 1.7.0 之间的契约漂移没有任何守门（与 v0.6.0 同类问题，只是这次没有真的漂）。
